@@ -1,0 +1,33 @@
+seed: 1337
+
+data:
+  dataset_dir: C:/Users/sarim/PycharmProjects/world_model_based_human_pose_prediction/src/data/pose_dataset
+  input_len: 20
+  pred_len: 10
+  stride: 1
+  batch_size: 64
+  num_workers: 4
+
+model:
+  joint_dim: 4
+  hidden_dim: 256
+  latent_dim: 192
+  gcn_layers: 3
+  dyn_layers: 2
+  dropout: 0.1
+
+train:
+  device: "cuda"
+  epochs: 30
+  lr: 0.0003
+  weight_decay: 0.01
+  grad_clip: 1.0
+  log_every: 50
+  save_dir: "runs/latest"
+  amp: true
+
+loss:
+  mpjpe_weight: 1.0
+  velocity_weight: 0.2
+  bone_weight: 0.5
+  smooth_weight: 0.05

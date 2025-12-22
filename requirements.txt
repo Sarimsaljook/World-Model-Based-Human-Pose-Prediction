@@ -1,0 +1,10 @@
+torch
+torchvision
+torchaudio
+--index-url https://download.pytorch.org/whl/nightly/cu128
+
+numpy>=1.26,<2.1
+opencv-python==4.10.0.84
+mediapipe==0.10.5
+pyyaml==6.0.2
+tqdm==4.66.5
