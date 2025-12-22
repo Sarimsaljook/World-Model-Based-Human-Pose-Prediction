@@ -35,6 +35,9 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    TARGET_PRED_LEN = int(cfg["data"]["pred_len"])  # e.g. 45 (what you want now)
+    STEP = int(cfg["data"]["pred_len"])  # model was trained for ~10
+
     device = torch.device(cfg["train"]["device"] if torch.cuda.is_available() else "cpu")
 
     model = PoseWorldModel(WorldModelConfig(
@@ -48,9 +51,6 @@ def main() -> None:
     load_checkpoint(args.checkpoint, model, optimizer=None)
     model.eval()
 
-    TARGET_PRED_LEN = args.pred_len  # e.g. 45
-    STEP = model.pred_len  # e.g. 10 (what model was trained on)
-
     extractor = MediaPipeSinglePoseExtractor(model_complexity=1)
     seq = extractor.extract(args.video, max_frames=0)
     if seq is None:
@@ -63,12 +63,32 @@ def main() -> None:
     if T < in_len:
         raise RuntimeError(f"Video too short. Need >= {in_len} frames, got {T}")
 
-    # Take the last 20 frames to predict next 10 (concept demo)
-    x = feats[T - in_len:T]  # (20,33,7)
-    x_t = torch.from_numpy(x).float().unsqueeze(0).to(device)  # (1,20,33,7)
+    # -----------------------------
+    # Autoregressive rollout
+    # -----------------------------
 
-    with torch.no_grad():
-        pred_xyz = model(x_t, pred_len=pr_len)[0].cpu().numpy()  # (10,33,3)
+    # Initial context (use last in_len frames)
+    current_feats = feats[T - in_len:T].copy()  # (in_len,33,7)
+
+    predictions = []
+
+    while len(predictions) < TARGET_PRED_LEN:
+        x_t = torch.from_numpy(current_feats[-in_len:]) \
+            .float().unsqueeze(0).to(device)  # (1,in_len,33,7)
+
+        with torch.no_grad():
+            step_pred = model(x_t, pred_len=STEP)[0].cpu().numpy()  # (STEP,33,3)
+
+        predictions.append(step_pred)
+
+        # Feed prediction back into feature stream
+        # NOTE: we only have xyz for prediction; reuse last velocity/confidence implicitly
+        step_feats = np.zeros((step_pred.shape[0], 33, 7), dtype=np.float32)
+        step_feats[..., :3] = step_pred
+        current_feats = np.concatenate([current_feats, step_feats], axis=0)
+
+    # Final predicted sequence
+    pred_xyz = np.concatenate(predictions, axis=0)[:TARGET_PRED_LEN]
 
     # Save predictions
     np.savez_compressed(out_dir / "prediction.npz", pred_xyz=pred_xyz)

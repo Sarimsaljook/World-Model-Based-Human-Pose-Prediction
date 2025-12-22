@@ -795,8 +795,8 @@ def main():
         config_path=config_path,
         checkpoint_path=checkpoint_path,
         out_dir=out_dir,
-        context_len=60,
-        pred_len=10,
+        context_len=180,
+        pred_len=90,
         playback_fps=6,
     )
 
