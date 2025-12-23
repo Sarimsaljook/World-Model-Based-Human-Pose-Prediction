@@ -47,6 +47,8 @@ def main() -> None:
         gcn_layers=int(cfg["model"]["gcn_layers"]),
         dyn_layers=int(cfg["model"]["dyn_layers"]),
         dropout=float(cfg["model"]["dropout"]),
+        belief_dim=int(cfg["model"]["belief_dim"]),
+        obs_dim=int(cfg["model"]["obs_dim"]),
     )).to(device)
     load_checkpoint(args.checkpoint, model, optimizer=None)
     model.eval()
@@ -63,32 +65,22 @@ def main() -> None:
     if T < in_len:
         raise RuntimeError(f"Video too short. Need >= {in_len} frames, got {T}")
 
-    # -----------------------------
-    # Autoregressive rollout
-    # -----------------------------
+    # ---------------------------------
+    # Belief-state world model prediction
+    # ---------------------------------
 
-    # Initial context (use last in_len frames)
-    current_feats = feats[T - in_len:T].copy()  # (in_len,33,7)
+    x = feats[T - in_len:T]  # (Tin,33,7)
+    x_t = torch.from_numpy(x).float().unsqueeze(0).to(device)
 
-    predictions = []
-
-    while len(predictions) < TARGET_PRED_LEN:
-        x_t = torch.from_numpy(current_feats[-in_len:]) \
-            .float().unsqueeze(0).to(device)  # (1,in_len,33,7)
-
-        with torch.no_grad():
-            step_pred = model(x_t, pred_len=STEP)[0].cpu().numpy()  # (STEP,33,3)
-
-        predictions.append(step_pred)
-
-        # Feed prediction back into feature stream
-        # NOTE: we only have xyz for prediction; reuse last velocity/confidence implicitly
-        step_feats = np.zeros((step_pred.shape[0], 33, 7), dtype=np.float32)
-        step_feats[..., :3] = step_pred
-        current_feats = np.concatenate([current_feats, step_feats], axis=0)
-
-    # Final predicted sequence
-    pred_xyz = np.concatenate(predictions, axis=0)[:TARGET_PRED_LEN]
+    with torch.no_grad():
+        pred_mu, pred_logstd, kl = model(
+            x_t,
+            pred_len=pr_len,
+            y=None,
+            teacher_forcing_ratio=0.0,
+            sample_latent=False,  # deterministic for UI
+        )
+        pred_xyz = pred_mu[0].cpu().numpy()  # (pr_len,33,3)
 
     # Save predictions
     np.savez_compressed(out_dir / "prediction.npz", pred_xyz=pred_xyz)

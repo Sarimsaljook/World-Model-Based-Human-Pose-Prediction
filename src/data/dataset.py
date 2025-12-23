@@ -1,4 +1,6 @@
 from __future__ import annotations
+
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple, Dict
@@ -77,7 +79,8 @@ class PoseWindowDataset(Dataset):
 
         # Index all possible windows
         self.index: List[Tuple[int, int]] = []  # (seq_idx, start_t)
-        self._cache: Dict[int, np.ndarray] = {}
+        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self.cache_max = 8  # keep only 8 sequences preprocessed in RAM
 
         for s_idx, path in enumerate(self.seq_paths):
             data = _load_npz(path)
@@ -92,10 +95,16 @@ class PoseWindowDataset(Dataset):
 
     def _get_seq_feats(self, seq_idx: int) -> np.ndarray:
         if seq_idx in self._cache:
-            return self._cache[seq_idx]
+            feats = self._cache.pop(seq_idx)
+            self._cache[seq_idx] = feats
+            return feats
+
         data = _load_npz(self.seq_paths[seq_idx])
         feats = _preprocess_sequence(data["pose"])
+
         self._cache[seq_idx] = feats
+        if len(self._cache) > self.cache_max:
+            self._cache.popitem(last=False)  # evict oldest
         return feats
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
