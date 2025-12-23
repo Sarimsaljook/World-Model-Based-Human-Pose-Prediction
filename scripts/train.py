@@ -30,7 +30,7 @@ def linear_ramp(step: int, start: int, end: int, v0: float, v1: float) -> float:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", type=str, required=True)
+    ap.add_argument("--config", type=str, default=r"C:\Users\sarim\PycharmProjects\world_model_based_human_pose_prediction\configs\default.yaml")
     args = ap.parse_args()
 
     cfg = load_yaml(args.config)
