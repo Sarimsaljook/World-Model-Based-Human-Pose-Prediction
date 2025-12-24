@@ -48,6 +48,23 @@ def ema_smooth(x: np.ndarray, alpha: float = 0.85) -> np.ndarray:
         x[t] = alpha * x[t - 1] + (1.0 - alpha) * x[t]
     return x
 
+def integrate_root_motion(*, context_xyz: np.ndarray, pred_xyz: np.ndarray, lh: int = 23, rh: int = 24) -> np.ndarray:
+    ctx = np.asarray(context_xyz, np.float32); pred = np.asarray(pred_xyz, np.float32)
+    def root(x): return 0.5 * (x[:, lh] + x[:, rh])  # (T,3) hip-center, not single hip
+    gt_root = root(ctx)
+    pr_root = root(pred)
+    gt_last = gt_root[-1]
+    rel = pr_root - pr_root[0:1]          # keep model's root deltas
+    new_root = gt_last[None, :] + rel     # anchor at last GT root
+    pred_centered = pred - pr_root[:, None, :]
+    pred_fixed = pred_centered + new_root[:, None, :]
+    # optional: torso-scale match (helps if pred scale differs)
+    s_gt = _safe_scale(ctx[-1]); s_pr = _safe_scale(pred_fixed[0])
+    if s_gt > 1e-6 and s_pr > 1e-6:
+        scale = s_gt / s_pr
+        pred_fixed = (pred_fixed - gt_last) * scale + gt_last
+    return pred_fixed
+
 def _safe_scale(pose_xyz: np.ndarray) -> float:
     # MediaPipe: 11/12 shoulders, 23/24 hips
     ls, rs, lh, rh = 11, 12, 23, 24
@@ -383,7 +400,7 @@ class LiveDemoApp:
         self._refresh_video_list()
 
     def _build_ui(self) -> None:
-        self.root.title("World Model Pose Prediction — Live Demo")
+        self.root.title("World Model Pose Prediction Live Demo")
         self.root.geometry("1100x720")
 
         # Top bar
@@ -548,13 +565,8 @@ class LiveDemoApp:
             pred_xyz = pred_xyz[:self.pred_len]
 
             # Anchor and scale predicted motion to GT
-            pred_xyz = align_and_scale_predictions(
-                context_xyz=context_xyz,
-                pred_xyz=pred_xyz,
-                root_joint=ROOT_JOINT,
-            )
-
-            pred_xyz = ema_smooth(pred_xyz, alpha=0.85)
+            pred_xyz = integrate_root_motion(context_xyz=context_xyz, pred_xyz=pred_xyz)
+            pred_xyz = ema_smooth(pred_xyz, alpha=0.75)
 
             # Select context window based on motion energy
             context_xyz, ctx_start, ctx_end = select_motion_context(
@@ -718,16 +730,16 @@ class LiveDemoApp:
             bg_bgr = demo.context_frames_bgr[idx] if idx < len(demo.context_frames_bgr) else demo.context_frames_bgr[-1]
             color_lines = "#4FC3F7"  # light blue
             color_joints = "#FFEE58" # soft yellow
-            legend = "GT/context (blue lines + yellow joints)"
+            legend = "GT/context"
         else:
             phase = "PREDICTED"
             gt_last = demo.context_xyz[-1]
-            pose_xyz = anchor_pred_to_gt(demo.pred_xyz[idx - Tc], gt_last)
+            pose_xyz = demo.pred_xyz[idx - Tc]
             # Freeze last real frame as background during predictions
             bg_bgr = demo.last_frame_bgr
             color_lines = "#FF7043"  # orange
             color_joints = "#EF5350" # red-ish
-            legend = "Predicted (orange lines + red joints)"
+            legend = "Predicted"
 
         # Update background image
         rgb = cv2.cvtColor(bg_bgr, cv2.COLOR_BGR2RGB)
@@ -795,8 +807,8 @@ def main():
         config_path=config_path,
         checkpoint_path=checkpoint_path,
         out_dir=out_dir,
-        context_len=180,
-        pred_len=90,
+        context_len=30,
+        pred_len=15,
         playback_fps=6,
     )
 

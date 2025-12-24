@@ -1,5 +1,6 @@
 from __future__ import annotations
 import argparse
+import os
 from pathlib import Path
 import numpy as np
 import cv2
@@ -30,6 +31,11 @@ def main() -> None:
     ap.add_argument("--video", type=str, default=r"C:\Users\sarim\PycharmProjects\world_model_based_human_pose_prediction\src\data\raw_videos\downtown_walking_00.mp4")
     ap.add_argument("--out_dir", type=str, default="runs/latest/predictions")
     args = ap.parse_args()
+
+    seed = int(os.environ.get("EVAL_SEED", 0))
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
 
     cfg = load_yaml(args.config)
     out_dir = Path(args.out_dir)
@@ -78,7 +84,7 @@ def main() -> None:
             pred_len=pr_len,
             y=None,
             teacher_forcing_ratio=0.0,
-            sample_latent=False,  # deterministic for UI
+            sample_latent=True,  # deterministic for UI
         )
         pred_xyz = pred_mu[0].cpu().numpy()  # (pr_len,33,3)
 
