@@ -778,6 +778,9 @@ class EvaluationApp:
                     raise ValueError(f"Pred too short: got {pred.shape[0]} frames, expected {Tp}.")
                 samples.append(pred)
 
+            print("Pred frame std:", pred.std(axis=0).mean())
+            print("Temporal std:", pred.std(axis=1).mean())
+
             pred_samples = np.stack(samples, axis=0)  # (K,Tp,33,3)
 
             # Build EvalWindow

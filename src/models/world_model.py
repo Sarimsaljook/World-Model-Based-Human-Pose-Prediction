@@ -118,6 +118,31 @@ class PoseWorldModel(nn.Module):
         e = self.to_obs(h)                    # (B,obs_dim)
         return e
 
+    def _build_feedback_frame(
+            self,
+            mu_xyz: torch.Tensor,  # (B,33,3)
+            prev_xyz: torch.Tensor,  # (B,33,3)
+            C: int
+    ) -> torch.Tensor:
+        """
+        Reconstruct the same feature layout the encoder was trained on.
+        Assumes joint_dim layout: [x,y,z,vis,dx,dy,dz] for C>=7.
+        If your layout differs, adjust indices here.
+        """
+        B = mu_xyz.shape[0]
+        nxt = torch.zeros(B, 33, C, device=mu_xyz.device, dtype=mu_xyz.dtype)
+
+        nxt[..., :3] = mu_xyz
+
+        if C >= 4:
+            nxt[..., 3] = 1.0  # visibility / confidence
+
+        if C >= 7:
+            dxyz = mu_xyz - prev_xyz
+            nxt[..., 4:7] = dxyz
+
+        return nxt
+
     def _prior_params(self, h: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         out = self.prior(h)
         mu, log_std = out.chunk(2, dim=-1)
@@ -188,51 +213,46 @@ class PoseWorldModel(nn.Module):
         # Rollout
         pred_mu = []
         pred_ls = []
+
+        prev_xyz = x[:, -1, :, :3]  # last context xyz as rollout "previous"
+
         for t in range(pred_len):
-            # Prior step (no future observation available)
             p_mu, p_ls = self._prior_params(h)
-            if sample_latent:
-                z = _diag_normal_sample(p_mu, p_ls)
-            else:
-                z = p_mu
+            z = _diag_normal_sample(p_mu, p_ls) if sample_latent else p_mu
 
             mu_xyz, logstd_xyz = self._decode(h, z)
             pred_mu.append(mu_xyz)
             pred_ls.append(logstd_xyz)
 
-            # Scheduled sampling: decide next "observation" to update belief
+            # Scheduled sampling / feedback
             if y is not None and t < y.shape[1]:
                 use_gt = (torch.rand(1, device=device).item() < teacher_forcing_ratio)
                 if use_gt:
                     next_frame = y[:, t]  # (B,33,C)
+                    prev_xyz = next_frame[..., :3]
                 else:
-                    # Build minimal feature frame from predicted xyz
-                    # feats = [xyz, vis, dxyz]; for demo/training rollout we use vis=1, dxyz=0
-                    next_frame = torch.zeros(B, 33, C, device=device)
-                    next_frame[..., :3] = mu_xyz
-                    if C >= 4:
-                        next_frame[..., 3] = 1.0
-                    # remaining channels left as 0
+                    next_frame = self._build_feedback_frame(mu_xyz, prev_xyz, C)
+                    prev_xyz = mu_xyz
             else:
-                next_frame = torch.zeros(B, 33, C, device=device)
-                next_frame[..., :3] = mu_xyz
-                if C >= 4:
-                    next_frame[..., 3] = 1.0
+                next_frame = self._build_feedback_frame(mu_xyz, prev_xyz, C)
+                prev_xyz = mu_xyz
 
             e_next = self.encode_frame(next_frame)
-            # posterior update during rollout if GT used; otherwise just update belief with predicted obs and latent
-            # (this keeps belief “alive” and prevents freeze)
+
             q_mu, q_ls = self._post_params(h, e_next)
-            if sample_latent:
-                z_post = _diag_normal_sample(q_mu, q_ls)
-            else:
-                z_post = q_mu
+            z_post = _diag_normal_sample(q_mu, q_ls) if sample_latent else q_mu
             h = self.gru(torch.cat([e_next, z_post], dim=-1), h)
 
-            # KL during rollout (posterior vs prior) helps keep stochastic dynamics meaningful
             kls.append(_kl_diag_normals(q_mu, q_ls, p_mu, p_ls))
 
         pred_mu_xyz = torch.stack(pred_mu, dim=1)     # (B,Tpred,33,3)
+
+        temporal_std = pred_mu_xyz[0].std(dim=0).mean().item()  # variation across time
+        frame_to_frame = (pred_mu_xyz[:, 1:] - pred_mu_xyz[:, :-1]).abs().mean().item()
+
+        print("temporal_std:", temporal_std)
+        print("mean |Δ|:", frame_to_frame)
+
         pred_logstd_xyz = torch.stack(pred_ls, dim=1) # (B,Tpred,33,3)
 
         kl = torch.stack(kls, dim=0).mean()  # scalar
