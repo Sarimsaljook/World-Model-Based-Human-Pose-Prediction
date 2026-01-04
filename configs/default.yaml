@@ -1,12 +1,13 @@
 seed: 1337
 
 data:
-  dataset_dir: C:/Users/sarim/PycharmProjects/world_model_based_human_pose_prediction/src/data/pose_dataset
+  dataset_dir: C:/Users/sarim/PycharmProjects/world_model_based_human_pose_prediction/src/data/smplx_dataset
   input_len: 30
   pred_len: 15
   stride: 2
   batch_size: 64
-  num_workers: 8
+  num_workers: 0
+  add_deltas: false
 
 model:
   hidden_dim: 256
@@ -16,13 +17,14 @@ model:
   gcn_layers: 3
   dyn_layers: 3
   dropout: 0.1
+  pred_param_dim: 179
 
 loss:
   mpjpe_weight: 1.0
   nll_weight: 0.5
-  velocity_weight: 0.2
-  bone_weight: 0.05
-  smooth_weight: 0.05
+  velocity_weight: 0.25
+  accel_weight: 0.25
+  anti_freeze_weight: 0.1
   kl_weight: 0.001
   free_bits: 0.0
 
@@ -34,13 +36,17 @@ train:
   weight_decay: 0.01
   grad_clip: 1.0
   amp: true
-  log_every: 50
+  log_every: 1
+  tb_dir: "C:\\Users\\sarim\\PycharmProjects\\world_model_based_human_pose_prediction\\runs"
+  run_name: ""
+  tb_hist_every: 1000
 
-  # scheduled sampling
   ss_start_step: 500
   ss_end_step: 12000
   ss_final_ratio: 0.25
 
-  # KL warmup
   kl_start_step: 0
   kl_end_step: 8000
+
+smplx:
+  model_dir: C:/Users/sarim/PycharmProjects/world_model_based_human_pose_prediction/src/data/
