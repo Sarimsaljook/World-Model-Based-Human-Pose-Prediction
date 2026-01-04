@@ -12,9 +12,7 @@ from src.data.dataset import _preprocess_sequence
 from src.models.world_model import PoseWorldModel, WorldModelConfig
 from src.utils.checkpointing import load_checkpoint
 
-
 def draw_pose(frame, joints_xy, color=(0, 255, 0)):
-    # Simple visual: draw joints as circles
     h, w = frame.shape[:2]
     for x, y in joints_xy:
         if np.isnan(x) or np.isnan(y):
@@ -22,7 +20,6 @@ def draw_pose(frame, joints_xy, color=(0, 255, 0)):
         cx, cy = int(x * w), int(y * h)
         cv2.circle(frame, (cx, cy), 2, color, -1)
     return frame
-
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -41,8 +38,8 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    TARGET_PRED_LEN = int(cfg["data"]["pred_len"])  # e.g. 45 (what you want now)
-    STEP = int(cfg["data"]["pred_len"])  # model was trained for ~10
+    TARGET_PRED_LEN = int(cfg["data"]["pred_len"])
+    STEP = int(cfg["data"]["pred_len"])
 
     device = torch.device(cfg["train"]["device"] if torch.cuda.is_available() else "cpu")
 
@@ -71,11 +68,7 @@ def main() -> None:
     if T < in_len:
         raise RuntimeError(f"Video too short. Need >= {in_len} frames, got {T}")
 
-    # ---------------------------------
-    # Belief-state world model prediction
-    # ---------------------------------
-
-    x = feats[T - in_len:T]  # (Tin,33,7)
+    x = feats[T - in_len:T]
     x_t = torch.from_numpy(x).float().unsqueeze(0).to(device)
 
     with torch.no_grad():
@@ -84,14 +77,12 @@ def main() -> None:
             pred_len=pr_len,
             y=None,
             teacher_forcing_ratio=0.0,
-            sample_latent=True,  # deterministic for UI
+            sample_latent=True
         )
-        pred_xyz = pred_mu[0].cpu().numpy()  # (pr_len,33,3)
+        pred_xyz = pred_mu[0].cpu().numpy()
 
-    # Save predictions
     np.savez_compressed(out_dir / "prediction.npz", pred_xyz=pred_xyz)
 
-    # Optional overlay render: draw original last frame joints + predicted joints (rough)
     cap = cv2.VideoCapture(args.video)
     frames = []
     while True:
@@ -102,17 +93,13 @@ def main() -> None:
     cap.release()
 
     last_frame = frames[-1].copy()
-    # draw original MP joints (x,y from raw pose)
     last_raw = seq.pose[-1, :, :2]
-    draw_pose(last_frame, last_raw, color=(0, 255, 0))
 
-    # Pred xyz are canonical space; we can’t directly map to image without inversion.
-    # For demo, we just save the npz; visualization of canonical space is done in eval plots later.
+    draw_pose(last_frame, last_raw, color=(0, 255, 0))
 
     cv2.imwrite(str(out_dir / "last_frame_with_detected_joints.jpg"), last_frame)
     print(f"Saved: {out_dir/'prediction.npz'}")
     print(f"Saved: {out_dir/'last_frame_with_detected_joints.jpg'}")
-
 
 if __name__ == "__main__":
     main()

@@ -1,4 +1,3 @@
-# src/data/smplx_dataset.py
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -24,14 +23,7 @@ def _load_npz(path: Path) -> Dict[str, np.ndarray]:
 
 def _smplx_vec_from_npz(data: Dict[str, np.ndarray]) -> np.ndarray:
     """
-    Convert a single sequence NPZ dict into a fixed per-frame feature tensor (T, D).
-
-    Expected NPZ keys (per frame):
-      transl, global_orient, body_pose, left_hand_pose, right_hand_pose,
-      jaw_pose, leye_pose, reye_pose, expression, betas
-
-    Shapes can be (T, d) or (T, ..., d). We flatten everything except T.
-    Missing keys are filled with zeros (but you SHOULD aim for all keys present).
+    Convert a single sequence NPZ dict into a fixed per-frame feature tensor (T, D)
     """
 
     def get(name: str, default_dim: int) -> np.ndarray:
@@ -44,7 +36,6 @@ def _smplx_vec_from_npz(data: Dict[str, np.ndarray]) -> np.ndarray:
         T = arr.shape[0]
         return arr.reshape(T, -1)
 
-    # ---- define your canonical layout here ----
     transl         = get("transl", 3)
     global_orient  = get("global_orient", 3)
     body_pose      = get("body_pose", 63)
@@ -56,12 +47,10 @@ def _smplx_vec_from_npz(data: Dict[str, np.ndarray]) -> np.ndarray:
     expression     = get("expression", 10)
     betas          = get("betas", 10)
 
-    # betas usually constant per sequence: if it's (10,) expand to (T,10)
     if betas.ndim == 1:
         T = transl.shape[0]
         betas = np.broadcast_to(betas[None, :], (T, betas.shape[0])).astype(np.float32)
     elif betas.shape[0] != transl.shape[0]:
-        # sometimes betas stored as (1,10)
         T = transl.shape[0]
         betas = np.broadcast_to(betas[:1], (T, betas.shape[1])).astype(np.float32)
 
@@ -87,7 +76,7 @@ def _preprocess_params(params_td: np.ndarray, add_deltas: bool = True) -> np.nda
     """
     x = params_td.astype(np.float32)
 
-    # Replace NaNs if any (rare in GT, but safety)
+    # Replace NaNs if any
     if np.isnan(x).any():
         for t in range(x.shape[0]):
             if np.all(np.isnan(x[t])):
@@ -98,20 +87,13 @@ def _preprocess_params(params_td: np.ndarray, add_deltas: bool = True) -> np.nda
         return x
 
     dx = _finite_difference(x)
-    feats = np.concatenate([x, dx], axis=-1).astype(np.float32)  # (T, 2D)
+    feats = np.concatenate([x, dx], axis=-1).astype(np.float32)
     return feats
 
 
 class SMPLXWindowDataset(Dataset):
     """
-    Loads extracted 3DPW GT params windows.
-
-    Each sequence .npz has:
-      params: (T,85) [pose72, transl3, betas10]
-    We produce features:
-      x: (Tin, 2*85)  (params + dparams)
-      y: (Tp,  2*85)
-    Targets for loss are the *future params* (first 85 dims).
+    Loads extracted 3DPW GT params windows
     """
 
     def __init__(self, dataset_dir: str | Path, split: str, spec: WindowSpec, add_deltas: bool = True) -> None:
@@ -131,13 +113,13 @@ class SMPLXWindowDataset(Dataset):
         self.add_deltas = add_deltas
 
         # Index all possible windows
-        self.index: List[Tuple[int, int]] = []  # (seq_idx, start_t)
+        self.index: List[Tuple[int, int]] = []
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self.cache_max = 8
 
         for s_idx, path in enumerate(self.seq_paths):
             data = _load_npz(path)
-            params = data["params"]  # (T,85)
+            params = data["params"]
             T = int(params.shape[0])
             total = spec.input_len + spec.pred_len
             for start in range(0, T - total + 1, spec.stride):
@@ -153,7 +135,7 @@ class SMPLXWindowDataset(Dataset):
             return feats
 
         data = _load_npz(self.seq_paths[seq_idx])
-        feats = _smplx_vec_from_npz(data)  # (T, D) fixed
+        feats = _smplx_vec_from_npz(data)
 
         self._cache[seq_idx] = feats
         if len(self._cache) > self.cache_max:
@@ -162,12 +144,12 @@ class SMPLXWindowDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
         seq_idx, start = self.index[idx]
-        feats = self._get_seq_feats(seq_idx)  # (T, Din)
+        feats = self._get_seq_feats(seq_idx)
         in_len = self.spec.input_len
         pr_len = self.spec.pred_len
 
-        x = feats[start:start + in_len]  # (Tin, D)
-        y = feats[start + in_len:start + in_len + pr_len]  # (Tp, D)
+        x = feats[start:start + in_len]
+        y = feats[start + in_len:start + in_len + pr_len]
 
         x_t = torch.from_numpy(x.copy()).float()
         y_t = torch.from_numpy(y.copy()).float()

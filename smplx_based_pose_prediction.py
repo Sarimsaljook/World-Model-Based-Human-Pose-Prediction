@@ -8,7 +8,6 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
 
 import smplx
-from sympy import false
 
 from src.utils.config import load_yaml
 from src.models.world_model import PoseWorldModel, WorldModelConfig
@@ -27,15 +26,9 @@ def axis_angle_to_matrix(aa: np.ndarray) -> np.ndarray:
     return R
 
 def parse_global_orient_and_trans(params179: np.ndarray):
-    """
-    Adjust indices if your 179 layout differs.
-    Common: [global_orient(3), body_pose(63), hands/face..., transl(3) at the end]
-    """
-    aa = params179[:3].astype(np.float32)          # global_orient
-    trans = params179[-3:].astype(np.float32)      # transl
+    aa = params179[:3].astype(np.float32)
+    trans = params179[-3:].astype(np.float32)
     return aa, trans
-
-
 
 def _infer_pred_dim_from_ckpt(ckpt_path: Path) -> int:
     ckpt = torch.load(str(ckpt_path), map_location="cpu")
@@ -57,16 +50,6 @@ def _load_any_npz(seq_dir: Path, npz_path: Path | None = None) -> tuple[Path, di
 
 
 def _split_params(vec: np.ndarray):
-    """
-    Supports a few layouts.
-
-    Common for SMPL-X:
-      D=179 -> pose165 + transl3 + betas10 + (optional extra 1)
-      D=178 -> pose165 + transl3 + betas10
-      D=168 -> pose165 + transl3
-      D=165 -> pose165
-      D=85  -> pose72 + transl3 + betas10 (SMPL pose mapped into SMPL-X body)
-    """
     D = int(vec.shape[-1])
 
     out = {
@@ -86,7 +69,6 @@ def _split_params(vec: np.ndarray):
         pose165 = vec[..., :165]
         transl = vec[..., 165:168]
         betas = vec[..., 168:178]  # always 10
-        # ignore vec[..., 178:] if present (D==179)
 
         out["global_orient"] = pose165[..., 0:3]
         out["body_pose"] = pose165[..., 3:66]      # 63
@@ -128,7 +110,6 @@ def _split_params(vec: np.ndarray):
         transl = vec[..., 72:75]
         betas = vec[..., 75:85]
 
-        # SMPL pose72 -> SMPL-X inputs (minimal): use only global + body(63)
         out["global_orient"] = pose72[..., 0:3]
         out["body_pose"] = pose72[..., 3:66]  # IMPORTANT: 63, not 69
         out["jaw_pose"] = np.zeros((*pose72.shape[:-1], 3), dtype=np.float32)
@@ -140,7 +121,7 @@ def _split_params(vec: np.ndarray):
         out["betas"] = betas
         return out
 
-    raise RuntimeError(f"Unsupported param dim D={D}. Add a splitter for your layout.")
+    raise RuntimeError(f"Unsupported param dim D={D}. Add a splitter for layout.")
 
 
 @torch.no_grad()
@@ -152,7 +133,6 @@ def _verts_from_params(
 ):
     parts = _split_params(params_frame.astype(np.float32))
 
-    # betas: prefer from params if present, else fallback
     betas = parts["betas"]
     if betas is None:
         if betas_fallback is None:
@@ -224,7 +204,7 @@ def main():
     chosen_path, data = _load_any_npz(seq_dir, npz_path)
     print("Loaded:", chosen_path)
 
-    # Prefer "params" (T,D). If you stored something else, adjust here.
+    # Prefer "params" (T,D)
     params = data.get("params", None)
     if params is None:
         raise RuntimeError("NPZ missing 'params' array.")
@@ -237,7 +217,7 @@ def main():
     if betas_fallback is not None:
         betas_fallback = np.asarray(betas_fallback).astype(np.float32).reshape(-1)
 
-    # Context + GT future
+    # Context and GT future
     Tin = args.input_len
     Tp = args.pred_len
     s = int(args.start)
@@ -246,7 +226,6 @@ def main():
     x_ctx = params[s: s + Tin]  # (Tin, Din)
     y_gt = params[s + Tin: s + Tin + Tp]  # (Tp, Din)
 
-    # ---- IMPORTANT: checkpoint expects 179-dim input frames ----
     x_ctx = x_ctx[:, :pred_dim].astype(np.float32)  # (Tin, 179)
     # For GT rendering we can also slice to 179 if sequence has extra channels
     y_gt = y_gt[:, :pred_dim].astype(np.float32)  # (Tp, 179)
@@ -254,9 +233,8 @@ def main():
     Din = x_ctx.shape[1]
     print("Sliced Din used for world model:", Din)
 
-    # ---- Build and load the *correct* model: smplx mode ----
-    # param_dim must match Din (input feature dim)
-    # pred_param_dim must match checkpoint output (=179)
+    # param_dim must match Din
+    # pred_param_dim must match checkpoint output
     wm_cfg = WorldModelConfig(
         mode="smplx",
         param_dim=pred_dim,
@@ -288,7 +266,7 @@ def main():
 
     y_gt_render = y_gt  # already (Tp, 179)
 
-    # ---- SMPL-X model ----
+    # SMPL-X model
     smplx_dir = Path(cfg["smplx"]["model_dir"])
     smplx_model = smplx.create(
         model_path=str(smplx_dir),
@@ -320,7 +298,7 @@ def main():
 
         ctx_base = x_ctx[-1, :pred_dim].copy()  # (179,)
 
-        # If your model predicts DELTAS (very likely, based on your pred range)
+        # If model predicts DELTAS
         pred_params = ctx_base.copy()
         pred_params[POSE_IDXS] = wrap_axis_angle(ctx_base[POSE_IDXS] + pred[t][POSE_IDXS])
 
@@ -336,11 +314,11 @@ def main():
         print("GT future delta magnitude:", np.mean(np.abs(gt_pose - ctx_pose)))
         print("Pred delta magnitude:", np.mean(np.abs(pred[:, POSE_IDXS])))
 
-        # --- Align to first GT frame (stabilizes orientation + keeps subject centered) ---
+        # Align to first GT frame
         if t == 0:
             aa0, tr0 = parse_global_orient_and_trans(y_gt_render[0])
             R0 = axis_angle_to_matrix(aa0)  # world rotation of first GT frame
-            R_align = R0.T  # inverse -> bring into canonical view space
+            R_align = R0.T  # bring into canonical view space
 
             # anchor using GT verts at frame 0 (more robust than transl indices)
             anchor = gv.mean(axis=0, keepdims=True)
@@ -351,9 +329,8 @@ def main():
         gv = gv[:, [0, 2, 1]]
         pv = pv[:, [0, 2, 1]]
 
-        # after alignment / centering
-        pv[:, 0] += 0.8  # move pred to the +X side
-        # (or do gv[:,0] -= args.split to move GT left too)
+        # after alignment and centering
+        pv[:, 0] += 0.8
 
         gt_verts.append(gv)
         pr_verts.append(pv)
@@ -362,10 +339,10 @@ def main():
     print("GT[0] betas slice:", y_gt_render[0, 159:169])
     print("Pred[0] betas slice:", pred[0, 159:169])
 
-    # Fixed axis limits (from GT + Pred combined)
+    # Fixed axis limits
     mn, mx = _compute_fixed_limits(gt_verts + pr_verts, margin=0.15)
 
-    # Matplotlib animation (fast + stable, avoids pyrender viewer crashes)
+    # Matplotlib animation
     fig = plt.figure(figsize=(8, 8))
     ax = fig.add_subplot(111, projection="3d")
     ax.set_title("SMPL-X Rollout: GT (blue) vs Pred (red)")
@@ -379,7 +356,7 @@ def main():
     ax.set_ylim(mn[1], mx[1])
     ax.set_zlim(mn[2], mx[2])
     ax.set_box_aspect((mx - mn))
-    ax.view_init(elev=15, azim=-70)  # clean fixed camera
+    ax.view_init(elev=15, azim=-70)
 
     text = ax.text2D(0.05, 0.95, "", transform=ax.transAxes)
 

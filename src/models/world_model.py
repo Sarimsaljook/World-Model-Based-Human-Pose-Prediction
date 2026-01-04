@@ -12,7 +12,6 @@ from .gcn import PoseGCNEncoder
 
 @dataclass(frozen=True)
 class WorldModelConfig:
-    # legacy (joints)
     joint_dim: int
     hidden_dim: int
     latent_dim: int
@@ -20,16 +19,14 @@ class WorldModelConfig:
     dyn_layers: int
     dropout: float
 
-    # World-model specific
     belief_dim: int = 256
     obs_dim: int = 256
     min_log_std: float = -4.0
     max_log_std: float = 1.0
 
-    # NEW: SMPL-X params mode
-    mode: str = "joints"        # "joints" or "smplx"
-    param_dim: int = 0          # D for smplx features per frame (e.g., 170 if params+delta, or 85 if just params)
-    pred_param_dim: int = 0     # predicted param dim (usually 85: pose72+trans3+betas10)
+    mode: str = "joints"
+    param_dim: int = 0
+    pred_param_dim: int = 0
 
 
 class MLP(nn.Module):
@@ -62,11 +59,9 @@ def _kl_diag_normals(q_mu, q_log_std, p_mu, p_log_std) -> torch.Tensor:
 
 class PoseWorldModel(nn.Module):
     """
-    Belief-State World Model:
-      - joints mode: uses GCN pose encoder (33 joints)
-      - smplx mode: uses MLP encoder over param vectors
-
-    Rollout uses feedback frames so belief does not "freeze".
+    Belief State World Model with joints mode that uses GCN pose encoder
+    and smplx mode with an MLP encoder over param vectors.
+    Rollout uses feedback frames so belief does not freeze
     """
 
     def __init__(self, cfg: WorldModelConfig) -> None:
@@ -97,7 +92,7 @@ class PoseWorldModel(nn.Module):
         elif cfg.mode == "smplx":
             assert cfg.param_dim > 0, "param_dim must be set for smplx mode"
             assert cfg.pred_param_dim > 0, "pred_param_dim must be set for smplx mode"
-            # encode per-frame params -> obs embedding
+            # encode per frame params to obs embedding
             self.param_enc = nn.Sequential(
                 nn.Linear(cfg.param_dim, cfg.hidden_dim),
                 nn.GELU(),
@@ -118,7 +113,7 @@ class PoseWorldModel(nn.Module):
         self.prior = MLP(cfg.belief_dim, 2 * cfg.latent_dim, cfg.hidden_dim, layers=max(2, cfg.dyn_layers), dropout=cfg.dropout)
         self.posterior = MLP(cfg.belief_dim + cfg.obs_dim, 2 * cfg.latent_dim, cfg.hidden_dim, layers=max(2, cfg.dyn_layers), dropout=cfg.dropout)
 
-        # Decoder: (belief + latent) -> mean + logstd
+        # Decode belief and latent to mean and logstd
         dec_in = cfg.belief_dim + cfg.latent_dim
         self.dec_mu = MLP(dec_in, dec_out, cfg.hidden_dim, layers=3, dropout=cfg.dropout)
         self.dec_logstd = MLP(dec_in, dec_out, cfg.hidden_dim, layers=2, dropout=cfg.dropout)
@@ -126,10 +121,6 @@ class PoseWorldModel(nn.Module):
         self.h0 = nn.Parameter(torch.zeros(cfg.belief_dim))
 
     def encode_frame(self, frame: torch.Tensor) -> torch.Tensor:
-        """
-        joints: frame (B,33,C) -> e (B,obs_dim)
-        smplx:  frame (B,D)    -> e (B,obs_dim)
-        """
         if self.cfg.mode == "joints":
             h = self.encoder_gcn(frame)  # (B,33,H)
             h = h.mean(dim=1)            # (B,H)
@@ -200,7 +191,7 @@ class PoseWorldModel(nn.Module):
         pred_mu_list = []
         pred_ls_list = []
 
-        # Feedback previous frame (smplx uses the last context frame vector)
+        # Feedback previous frame
         if self.cfg.mode == "smplx":
             prev_frame = x[:, -1, :].detach()  # (B,Din)
 
@@ -216,16 +207,14 @@ class PoseWorldModel(nn.Module):
                 pred_mu_list.append(mu_xyz)
                 pred_ls_list.append(ls_xyz)
 
-                # feedback: reconstruct [xyz,vis,dxyz] like you already do elsewhere if needed
                 if y is not None and t < y.shape[1]:
                     use_gt = (torch.rand(1, device=device).item() < teacher_forcing_ratio)
-                    next_frame = y[:, t] if use_gt else y[:, t]  # keep your existing approach external if needed
+                    next_frame = y[:, t] if use_gt else y[:, t]
                 else:
                     next_frame = x[:, -1]  # fallback
                 e_next = self.encode_frame(next_frame)
 
             else:
-                # smplx params: mu is (B,Dpred)
                 pred_mu_list.append(mu)
                 pred_ls_list.append(logstd)
 
@@ -237,9 +226,6 @@ class PoseWorldModel(nn.Module):
 
                 e_next = self.encode_frame(next_frame)
 
-                # update prev_frame with predicted frame (so rollout actually moves in param space)
-                # we feed back a feature vector shaped like Din. If Din==2*Dpred (params+dparams),
-                # build it as [mu, (mu - prev_mu)].
                 if Din == 2 * self.cfg.pred_param_dim:
                     prev_params = prev_frame[:, : self.cfg.pred_param_dim]
                     dparams = mu - prev_params

@@ -27,12 +27,10 @@ for pkl_path in tqdm(sorted(PKL_DIR.glob("*.pkl")), desc="Converting 3DPW"):
     data = load_pkl(pkl_path)
     seq_name = pkl_path.stem
 
-    # -------- CASE 1: embedded frames (rare) --------
     if "img_frames" in data:
         frames = data["img_frames"]
         frames = np.asarray(frames, dtype=np.uint8)
 
-    # -------- CASE 2: image file references (most common) --------
     elif "image_names" in data or "img_frame_ids" in data:
         img_dir = IMAGE_ROOT / seq_name
         if not img_dir.exists():
@@ -52,7 +50,6 @@ for pkl_path in tqdm(sorted(PKL_DIR.glob("*.pkl")), desc="Converting 3DPW"):
             f"Available keys: {list(data.keys())}"
         )
 
-    # -------- Write MP4 --------
     out_path = OUT_DIR / f"{seq_name}.mp4"
     writer = imageio.get_writer(
         out_path,
@@ -67,4 +64,4 @@ for pkl_path in tqdm(sorted(PKL_DIR.glob("*.pkl")), desc="Converting 3DPW"):
 
     writer.close()
 
-print("Conversion complete. Videos saved to:", OUT_DIR)
+print("Conversion complete, videos saved to:", OUT_DIR)

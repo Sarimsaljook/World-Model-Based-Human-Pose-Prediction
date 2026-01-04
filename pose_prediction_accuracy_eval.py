@@ -1,32 +1,3 @@
-# eval_pose_prediction_ui.py
-# Research-grade evaluation UI for 3DPW pose forecasting (context=30, pred=15 by default)
-#
-# Features
-# - Split screen playback:
-#     LEFT : GT context (gray) -> GT future (blue)
-#     RIGHT: GT context (gray) -> Predicted future (orange) + stochastic rollouts (faint orange)
-# - Quantitative dashboard (live):
-#     MPJPE (per-frame + summary), Vel error, Acc error, Bone-length drift, Final summarized "LOSS"
-# - Stochastic rollouts:
-#     Runs the prediction pipeline K times with different seeds and overlays all samples
-#     (also reports mean/median/best/worst)
-# - Paper-ready exports:
-#     Saves (A) side-by-side skeleton figure and (B) error-vs-horizon plot at high DPI (PNG/PDF)
-#
-# Assumptions (matches your current project):
-# - GT poses stored in: src/data/pose_dataset/sequences/<video_stem>.npz with key "pose" of shape (T,33,4)
-# - Prediction pipeline invoked by: python -m scripts.predict_video --config ... --checkpoint ... --video ... --out_dir ...
-# - Prediction output is: <out_dir>/prediction.npz containing pred pose sequence (Tp,33,3) under keys like pred_xyz/pred/y_pred/etc.
-#
-# Notes:
-# - This script does NOT overlay on real video. It evaluates in pose-space for research accuracy.
-# - Evaluation modes:
-#     * "Root-relative" (recommended) removes global drift: subtract ROOT_JOINT each frame.
-#     * "Absolute" compares raw coords directly (useful if your model predicts absolute camera coords).
-#
-# Run:
-#   python eval_pose_prediction_ui.py
-#
 from __future__ import annotations
 
 import os
@@ -49,18 +20,16 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-# Your skeleton abstraction
+# skeleton abstraction
 from src.data.skeleton import MEDIAPIPE_SKELETON
 
 POSE_DATASET_DIR = Path("src/data/pose_dataset/sequences")
-ROOT_JOINT = 23  # mediapipe left hip-ish; in your project you used 23 as "mid-hip"
+ROOT_JOINT = 23
 L_HIP, R_HIP = 23, 24
 L_SHOULDER, R_SHOULDER = 11, 12
 
 
-# -----------------------------
-# Utility: loading & prediction
-# -----------------------------
+# loading and prediction
 def list_videos(videos_dir: Path) -> List[Path]:
     exts = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
     vids = [p for p in videos_dir.iterdir() if p.is_file() and p.suffix.lower() in exts]
@@ -153,9 +122,7 @@ def run_predict_video(
     extra_env: Optional[Dict[str, str]] = None,
 ) -> None:
     """
-    Calls your pipeline entrypoint.
-    If your scripts.predict_video supports --seed, you can add it in this wrapper easily.
-    If not, we still set env seeds for best-effort stochastic runs.
+    Calls pipeline entrypoint
     """
     cmd = [
         python_exe,
@@ -171,14 +138,10 @@ def run_predict_video(
     if extra_env:
         env.update(extra_env)
 
-    # Best-effort determinism/stochastic control
     if seed is not None:
         env["PYTHONHASHSEED"] = str(seed)
         env["EVAL_SEED"] = str(seed)
         env["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
-        # If your predict script reads an env seed, it will pick it up.
-        # If it supports a CLI seed, uncomment the next two lines and implement in predict_video:
-        # cmd += ["--seed", str(seed)]
 
     proc = subprocess.run(cmd, cwd=str(project_root), capture_output=True, text=True, env=env)
     if proc.returncode != 0:
@@ -190,9 +153,7 @@ def run_predict_video(
         )
 
 
-# -----------------------------
-# Evaluation math (research-grade)
-# -----------------------------
+# Evaluation math
 def compute_torso_scale(xyz: np.ndarray) -> float:
     """Torso length from shoulders to hips (2D/3D both ok)."""
     shoulder = 0.5 * (xyz[L_SHOULDER] + xyz[R_SHOULDER])
@@ -265,9 +226,7 @@ def horizon_summary(mpjpe_pf: np.ndarray) -> Dict[str, float]:
     return out
 
 
-# -----------------------------
 # Data containers
-# -----------------------------
 @dataclass
 class EvalWindow:
     video_path: Path
@@ -287,16 +246,8 @@ class MetricsPack:
     bone_drift: float
 
 
-# -----------------------------
 # Plot panels
-# -----------------------------
 class PosePanel:
-    """
-    A skeleton playback panel that can show:
-      - context pose (faint gray)
-      - either GT future (blue) or predicted future (orange)
-      - optionally, stochastic samples overlay (faint orange)
-    """
     def __init__(self, parent, title: str, edges: List[Tuple[int, int]]):
         self.edges = edges
 
@@ -422,7 +373,7 @@ class PosePanel:
 
 
 class ErrorPlotPanel:
-    """Paper-ready error vs horizon plot."""
+    """error vs horizon plot."""
     def __init__(self, parent):
         self.fig = plt.Figure(figsize=(10.6, 2.6), dpi=100)
         self.ax = self.fig.add_subplot(111)
@@ -465,9 +416,7 @@ class ErrorPlotPanel:
         self.fig.savefig(str(path), dpi=dpi, bbox_inches="tight")
 
 
-# -----------------------------
 # Main UI app
-# -----------------------------
 class EvaluationApp:
     def __init__(
         self,
@@ -503,7 +452,7 @@ class EvaluationApp:
         self._build_ui()
         self._refresh_video_list()
 
-    # ---------- UI ----------
+    # UI
     def _build_ui(self):
         self.root.title("Pose Forecast Evaluation — 3DPW Research UI")
         self.root.geometry("1320x860")
@@ -734,7 +683,7 @@ class EvaluationApp:
             f"Saved:\n{fig_path_png}\n{fig_path_pdf}\n{plot_path_png}\n{plot_path_pdf}"
         )
 
-    # ---------- Thread work ----------
+    # Thread work
     def _eval_thread(self, video_path: Path, K: int):
         try:
             # Load GT full sequence
@@ -745,13 +694,12 @@ class EvaluationApp:
             if T < Tc + Tp + 1:
                 raise ValueError(f"Sequence too short (T={T}) for context={Tc} and pred={Tp}.")
 
-            # Choose a window near the end (stable), but not the last frames
-            # You can change to random or UI-selectable later.
-            t0 = T - (Tc + Tp)  # start idx of context
+            # Choose stable window near the end
+            t0 = T - (Tc + Tp)
             context = gt_full[t0 : t0 + Tc]
             future_gt = gt_full[t0 + Tc : t0 + Tc + Tp]
 
-            # Stochastic samples: run pipeline K times into subfolders
+            # Stochastic samples
             python_exe = sys.executable
             samples = []
             seeds = [1000 + i for i in range(K)]

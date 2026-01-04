@@ -1,4 +1,3 @@
-# src/models/losses.py
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Tuple
@@ -35,9 +34,9 @@ def bone_length_loss(pred: torch.Tensor) -> torch.Tensor:
     bones: List[Tuple[int, int]] = MEDIAPIPE_SKELETON.bone_pairs()
     lens = []
     for a, b in bones:
-        v = pred[:, :, a] - pred[:, :, b]      # (B,T,3)
-        lens.append(torch.norm(v, dim=-1))     # (B,T)
-    L = torch.stack(lens, dim=-1)              # (B,T,num_bones)
+        v = pred[:, :, a] - pred[:, :, b]
+        lens.append(torch.norm(v, dim=-1))
+    L = torch.stack(lens, dim=-1)
     return torch.mean(torch.var(L, dim=1))
 
 
@@ -74,10 +73,9 @@ def vec_accel_loss(pred: torch.Tensor, gt: torch.Tensor) -> torch.Tensor:
 
 def temporal_anti_freeze_loss(pred: torch.Tensor) -> torch.Tensor:
     """
-    Penalize degenerate "almost constant across time" predictions.
-    If std over horizon is tiny -> add penalty.
+    Penalize degenerate almost constant across time predictions
+    If std over horizon is tiny add penalty
     """
-    # pred: (B,T,D)
     std = pred.std(dim=1).mean()
     return 1.0 / (std + 1e-4)  # larger when motion is frozen
 
@@ -96,10 +94,10 @@ class WorldModelLoss(nn.Module):
     ) -> torch.Tensor:
         loss = 0.0
 
-        # Vector accuracy (SMPL-X param space)
+        # Vector accuracy SMPL-X param space
         loss = loss + self.cfg.mpjpe_weight * l2_vec(pred_mu_xyz, gt_xyz)
 
-        # Probabilistic term (improves multimodality + sharpness)
+        # Probabilistic term improves multimodality and sharpness
         loss = loss + self.cfg.nll_weight * gaussian_nll(pred_mu_xyz, pred_logstd_xyz, gt_xyz)
 
         # Temporal realism
@@ -124,11 +122,9 @@ except Exception:
     smplx = None
 
 def split_smplx_179(params: torch.Tensor):
-    # params: (..., 179)
     D = params.shape[-1]
     assert D == 179, f"Expected 179, got {D}"
 
-    # Common SMPL-X core (172 dims)
     global_orient = params[..., 0:3]
     body_pose     = params[..., 3:66]      # 63
     left_hand     = params[..., 66:111]    # 45
@@ -137,7 +133,7 @@ def split_smplx_179(params: torch.Tensor):
     expression10  = params[..., 159:169]   # 10
     transl        = params[..., 169:172]   # 3
 
-    extra         = params[..., 172:179]   # 7 (unknown; ignore or map if you know)
+    extra         = params[..., 172:179]   # 7
 
     return global_orient, body_pose, left_hand, right_hand, jaw_pose, expression10, transl, extra
 
@@ -240,11 +236,9 @@ class SMPLXWorldModelLoss(nn.Module):
     ):
         metrics = {}
 
-        # --- Decode to joints ---
         gt_j = self.decoder(gt_params)
         pred_j = self.decoder(pred_mu_params)
 
-        # --- Joint-space losses ---
         mpjpe = torch.mean(torch.norm(pred_j - gt_j, dim=-1))
         vel = torch.mean(torch.norm(
             (pred_j[:, 1:] - pred_j[:, :-1]) -
@@ -262,7 +256,6 @@ class SMPLXWorldModelLoss(nn.Module):
                 self.cfg.accel_weight * accel
         )
 
-        # --- Param-space NLL ---
         inv_sigma = torch.exp(-pred_logstd_params)
         sq = (gt_params - pred_mu_params) * inv_sigma
         nll = (0.5 * (sq * sq) + pred_logstd_params).mean()
@@ -270,12 +263,10 @@ class SMPLXWorldModelLoss(nn.Module):
         metrics["nll"] = nll.detach()
         loss = loss + self.cfg.nll_weight * nll
 
-        # --- Anti-freeze ---
         anti_freeze = temporal_anti_freeze_loss(pred_mu_params)
         metrics["anti_freeze"] = anti_freeze.detach()
         loss = loss + self.cfg.anti_freeze_weight * anti_freeze
 
-        # --- KL ---
         kl_eff = kl
         if self.cfg.free_bits > 0:
             kl_eff = torch.clamp(kl, min=self.cfg.free_bits)

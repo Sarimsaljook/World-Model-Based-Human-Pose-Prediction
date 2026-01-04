@@ -22,9 +22,6 @@ def main():
     cfg = load_yaml(args.config)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # -----------------------------
-    # Dataset (VAL split)
-    # -----------------------------
     spec = WindowSpec(
         input_len=cfg["data"]["input_len"],
         pred_len=cfg["data"]["pred_len"],
@@ -39,14 +36,11 @@ def main():
     )
 
     sample = ds[args.index]
-    x = sample["x"][None].to(device)  # (1,30,D)
-    y = sample["y"][None].to(device)  # (1,15,D)
+    x = sample["x"][None].to(device)
+    y = sample["y"][None].to(device)
 
     gt_params = y[..., :cfg["model"]["pred_param_dim"]]
 
-    # -----------------------------
-    # Model
-    # -----------------------------
     param_dim = cfg["model"]["pred_param_dim"]
     if cfg["data"].get("add_deltas", True):
         param_dim *= 2
@@ -62,7 +56,7 @@ def main():
         mode="smplx",
         param_dim=param_dim,
         pred_param_dim=cfg["model"]["pred_param_dim"],
-        joint_dim=7,  # unused in SMPL-X mode
+        joint_dim=7,
     )).to(device)
 
     ckpt = torch.load(args.ckpt, map_location=device)
@@ -82,9 +76,6 @@ def main():
         device=device,
     )
 
-    # -----------------------------
-    # Rollout
-    # -----------------------------
     with torch.no_grad():
         pred_mu, _, _ = model(
             x,
@@ -99,9 +90,6 @@ def main():
 
     bones = MEDIAPIPE_SKELETON.bone_pairs()
 
-    # -----------------------------
-    # Visualization
-    # -----------------------------
     fig = plt.figure(figsize=(6, 6))
     ax = fig.add_subplot(111, projection="3d")
 

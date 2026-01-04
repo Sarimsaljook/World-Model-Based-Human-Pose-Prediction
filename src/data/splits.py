@@ -12,16 +12,7 @@ def write_split_files(
     seed: int = 1337,
 ) -> Tuple[Path, Path]:
     """
-    Create train/val split text files from extracted sequence .npz files.
-
-    Args:
-        sequence_files: List of Paths to .npz files in dataset_dir/sequences/.
-        out_dir: Directory to write train.txt and val.txt into (typically dataset_dir/splits/).
-        val_ratio: Fraction of sequences to allocate to validation.
-        seed: RNG seed to make the split deterministic.
-
-    Returns:
-        (train_path, val_path)
+    Create train/val split text files from extracted sequence .npz files
     """
     if not 0.0 <= val_ratio < 1.0:
         raise ValueError(f"val_ratio must be in [0.0, 1.0), got {val_ratio}")
@@ -36,7 +27,6 @@ def write_split_files(
     rng = random.Random(seed)
     rng.shuffle(files)
 
-    # Ensure at least 1 val file if there are 2+ sequences and val_ratio > 0
     if len(files) >= 2 and val_ratio > 0:
         n_val = max(1, int(round(len(files) * val_ratio)))
     else:
@@ -45,7 +35,6 @@ def write_split_files(
     val_files = files[:n_val]
     train_files = files[n_val:]
 
-    # Write only filenames (not full paths) so dataset folder can move around.
     train_path = out_dir / "train.txt"
     val_path = out_dir / "val.txt"
 

@@ -1,11 +1,3 @@
-# live_pose_prediction_demo_ui.py
-# A polished interactive TkAgg UI demo:
-# - Select a video
-# - Run pipeline (predict_video)
-# - Show 20 GT/context frames on real video
-# - Then show ~10 predicted frames with color change
-# - Play/Pause/Restart controls
-
 from __future__ import annotations
 
 import sys
@@ -20,7 +12,7 @@ import numpy as np
 import cv2
 
 import matplotlib
-matplotlib.use("TkAgg")  # per your request
+matplotlib.use("TkAgg")
 
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -28,15 +20,12 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-# Your skeleton abstraction
 from src.data.skeleton import MEDIAPIPE_SKELETON
 
 POSE_DATASET_DIR = Path("src/data/pose_dataset/sequences")
-ROOT_JOINT = 23  # mid-hip (or average of left/right hip)
+ROOT_JOINT = 23  # mid hip
 
-# -----------------------------
 # Helpers
-# -----------------------------
 def list_videos(videos_dir: Path) -> List[Path]:
     exts = {".mp4", ".mov", ".mkv", ".avi", ".webm"}
     vids = [p for p in videos_dir.iterdir() if p.is_file() and p.suffix.lower() in exts]
@@ -50,7 +39,7 @@ def ema_smooth(x: np.ndarray, alpha: float = 0.85) -> np.ndarray:
 
 def integrate_root_motion(*, context_xyz: np.ndarray, pred_xyz: np.ndarray, lh: int = 23, rh: int = 24) -> np.ndarray:
     ctx = np.asarray(context_xyz, np.float32); pred = np.asarray(pred_xyz, np.float32)
-    def root(x): return 0.5 * (x[:, lh] + x[:, rh])  # (T,3) hip-center, not single hip
+    def root(x): return 0.5 * (x[:, lh] + x[:, rh])  # (T,3) hip-center not single hip
     gt_root = root(ctx)
     pr_root = root(pred)
     gt_last = gt_root[-1]
@@ -99,13 +88,13 @@ def align_and_scale_predictions(
     """
     Anchors predicted sequence to last GT frame and matches scale.
     """
-    # --- Anchor (translation) ---
+    # Anchor translation
     gt_root = context_xyz[-1, root_joint]        # (3,)
     pred_root0 = pred_xyz[0, root_joint]         # (3,)
     offset = gt_root - pred_root0
     pred_xyz = pred_xyz + offset[None, None, :]
 
-    # --- Scale (bone-length match) ---
+    # Scale bone-length match
     gt_scale = compute_torso_length(context_xyz[-1])
     pred_scale = compute_torso_length(pred_xyz[0])
 
@@ -222,7 +211,7 @@ def run_predict_video(
     out_dir: Path,
 ) -> None:
     """
-    Calls your existing pipeline entrypoint:
+    Calls existing pipeline entrypoint:
       python -m scripts.predict_video --config ... --checkpoint ... --video ... --out_dir ...
     """
     cmd = [
@@ -280,7 +269,6 @@ def load_prediction_npz(npz_path: Path) -> Tuple[np.ndarray, np.ndarray]:
     context = np.asarray(context, dtype=np.float32)
     pred = np.asarray(pred, dtype=np.float32)
 
-    # Some pipelines store shapes like (T, J, 3) already; if extra dims exist, error clearly.
     if pred.ndim != 3 or pred.shape[1:] != (33, 3):
         raise ValueError(f"Invalid pred shape: {pred.shape}")
 
@@ -313,7 +301,6 @@ def read_last_n_frames(video_path: Path, n: int) -> Tuple[List[np.ndarray], floa
 
     cap.release()
 
-    # If video shorter than n, that's fine
     if len(frames) == 0:
         raise RuntimeError(f"No frames read from: {video_path}")
 
@@ -324,13 +311,13 @@ def read_last_n_frames(video_path: Path, n: int) -> Tuple[List[np.ndarray], floa
 
 def coords_to_pixels(xy: np.ndarray, width: int, height: int) -> np.ndarray:
     """
-    Converts (J,2) XY from either normalized coords [0..1-ish] or pixel coords
+    Converts (J,2) XY from either normalized coords [0..1] or pixel coords
     into pixel coords.
     """
     xy = np.asarray(xy, dtype=np.float32)
     maxv = np.nanmax(xy) if np.isfinite(xy).any() else 0.0
 
-    # Heuristic: if values mostly in [0, 2], treat as normalized image coords
+    # if values mostly in [0, 2] treat as normalized image coords
     if maxv <= 2.0:
         out = xy.copy()
         out[:, 0] *= float(width)
@@ -348,22 +335,18 @@ def finite_mask_pose(pose_xyz: np.ndarray) -> np.ndarray:
     return np.isfinite(pose_xyz).all(axis=-1)
 
 
-# -----------------------------
 # Demo State
-# -----------------------------
 @dataclass
 class DemoSequence:
     video_path: Path
     context_xyz: np.ndarray  # (Tc,33,3)
     pred_xyz: np.ndarray     # (Tp,33,3)
-    context_frames_bgr: List[np.ndarray]  # list of BGR frames length Tc (or less)
+    context_frames_bgr: List[np.ndarray]  # list of BGR frames length Tc
     fps: float
     last_frame_bgr: np.ndarray            # BGR frame used as static background for preds
 
 
-# -----------------------------
 # UI App
-# -----------------------------
 class LiveDemoApp:
     def __init__(
         self,
@@ -375,7 +358,7 @@ class LiveDemoApp:
         out_dir: Path,
         context_len: int = 20,
         pred_len: int = 10,
-        playback_fps: int = 6,  # slow & smooth
+        playback_fps: int = 6,
     ):
         self.root = root
         self.project_root = project_root
@@ -780,17 +763,12 @@ class LiveDemoApp:
 
 
 def main():
-    # ---- Defaults (safe) ----
     project_root = Path(__file__).resolve().parent
-    # If script lives at project root, good; if not, adjust:
-    # project_root = Path("C:/Users/sarim/PycharmProjects/world_model_based_human_pose_prediction")
 
     videos_dir = project_root / "src" / "data" / "raw_videos"
     config_path = project_root / "configs" / "default.yaml"
     checkpoint_path = project_root / "runs" / "latest" / "best.pt"
     out_dir = project_root / "runs" / "latest" / "predictions"
-
-    # If you stored videos elsewhere, set videos_dir accordingly.
 
     root = tk.Tk()
 

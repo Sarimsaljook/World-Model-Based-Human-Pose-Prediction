@@ -1,4 +1,3 @@
-# scripts/train.py
 from __future__ import annotations
 import argparse
 import time
@@ -55,7 +54,6 @@ def main() -> None:
 
     viz_every = int(cfg["train"].get("viz_every", 1000))
 
-    # TensorBoard
     runs_root = cfg["train"].get("tb_dir",
                                  r"C:\Users\sarim\PycharmProjects\world_model_based_human_pose_prediction\runs")
     run_name = cfg["train"].get("run_name", datetime.now().strftime("%Y%m%d_%H%M%S"))
@@ -96,7 +94,7 @@ def main() -> None:
     param_dim = pred_param_dim * (2 if add_deltas else 1)
 
     model = PoseWorldModel(WorldModelConfig(
-        joint_dim=7,  # unused in smplx mode, but kept for compatibility
+        joint_dim=7,
         hidden_dim=int(cfg["model"]["hidden_dim"]),
         latent_dim=int(cfg["model"]["latent_dim"]),
         gcn_layers=int(cfg["model"]["gcn_layers"]),
@@ -147,16 +145,14 @@ def main() -> None:
 
         for batch in train_loader:
             step += 1
-            x = batch["x"].to(device)  # (B,Tin,Din)
-            y = batch["y"].to(device)  # (B,Tp,Din)
+            x = batch["x"].to(device)
+            y = batch["y"].to(device)
 
-            # Targets are future params only (first 85 dims)
             gt_params = y[..., :pred_param_dim]
 
             teacher_forcing_ratio = linear_ramp(step, ss_start, ss_end, v0=1.0, v1=ss_final)
             cur_kl_weight = linear_ramp(step, kl_start, kl_end, v0=0.0, v1=kl_max)
 
-            # update KL weight dynamically
             loss_fn.cfg = SMPLXLossConfig(
                 mpjpe_weight=loss_fn.cfg.mpjpe_weight,
                 velocity_weight=loss_fn.cfg.velocity_weight,
@@ -175,12 +171,10 @@ def main() -> None:
                     teacher_forcing_ratio=teacher_forcing_ratio,
                     sample_latent=True,
                 )
-                # pred_mu is (B,Tp,85) in smplx mode
                 loss, metrics = loss_fn(pred_mu, pred_logstd, gt_params, kl)
 
             if step % viz_every == 0:
                 with torch.no_grad():
-                    # first batch element, first timestep
                     with torch.amp.autocast('cuda', enabled=False):
                         gt_j = loss_fn.decoder(gt_params[:1].float()).detach()[0, 0]
                         pred_j = loss_fn.decoder(pred_mu[:1].float()).detach()[0, 0]
@@ -189,7 +183,7 @@ def main() -> None:
                         gt_j.cpu(),
                         pred_j.cpu(),
                         MEDIAPIPE_SKELETON.bone_pairs(),
-                        title=f"GT (blue) vs Pred (red) — step {step}",
+                        title=f"GT (blue) vs Pred (red): step {step}",
                     )
 
                     writer.add_figure("skeleton/gt_vs_pred", fig, step)
@@ -223,7 +217,6 @@ def main() -> None:
                 train_loss = float(loss.detach().cpu().item())
                 kl_val = float(kl.detach().cpu().item())
 
-                # JSONL
                 logger.log({
                     "split": "train",
                     "epoch": epoch,
@@ -234,7 +227,6 @@ def main() -> None:
                     "kl": kl_val,
                 })
 
-                # TensorBoard scalars
                 writer.add_scalar("train/loss", train_loss, step)
                 writer.add_scalar("train/kl", kl_val, step)
                 writer.add_scalar("train/teacher_forcing_ratio", float(teacher_forcing_ratio), step)
@@ -253,7 +245,6 @@ def main() -> None:
                 gn = grad_global_norm(model)
                 writer.add_scalar("train/grad_norm", gn, step)
 
-        # Validation (deterministic)
         model.eval()
         val_losses = []
         with torch.no_grad():
@@ -270,7 +261,7 @@ def main() -> None:
                 val_losses.append(float(vloss.detach().cpu().item()))
 
         mean_val = sum(val_losses) / max(1, len(val_losses))
-        writer.add_scalar("val/loss", mean_val, step)  # step-based so it aligns with training
+        writer.add_scalar("val/loss", mean_val, step)
         writer.add_scalar("val/epoch", epoch, step)
         logger.log({
             "split": "val",

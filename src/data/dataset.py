@@ -31,7 +31,7 @@ def _preprocess_sequence(pose_tj4: np.ndarray) -> np.ndarray:
     """
     pose = pose_tj4.astype(np.float32)
 
-    # Handle completely missing frames: replace NaNs with previous or zeros
+    # Handle completely missing frames replace NaNs with previous or zeros
     nan_mask = np.isnan(pose[..., 0])
     if np.any(nan_mask):
         for t in range(pose.shape[0]):
@@ -44,7 +44,7 @@ def _preprocess_sequence(pose_tj4: np.ndarray) -> np.ndarray:
     xyz = pose[..., :3]
     vis = pose[..., 3:4]
 
-    # Fill short gaps joint-wise using visibility
+    # Fill short gaps joint wise using visibility
     xyz = fill_short_gaps(xyz, vis[..., 0], max_gap=5)
 
     # Smooth to reduce pose jitter
@@ -57,7 +57,7 @@ def _preprocess_sequence(pose_tj4: np.ndarray) -> np.ndarray:
 
     dxyz = finite_difference(canon)
 
-    feats = np.concatenate([canon, vis, dxyz], axis=-1)  # (T,33,7)
+    feats = np.concatenate([canon, vis, dxyz], axis=-1)
     return feats
 
 
@@ -109,20 +109,17 @@ class PoseWindowDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
         seq_idx, start = self.index[idx]
-        feats = self._get_seq_feats(seq_idx)  # (T,33,7)
+        feats = self._get_seq_feats(seq_idx)
         in_len = self.spec.input_len
         pr_len = self.spec.pred_len
-        x = feats[start:start + in_len]               # (20,33,7)
-        y = feats[start + in_len:start + in_len + pr_len]  # (10,33,7)
+        x = feats[start:start + in_len]
+        y = feats[start + in_len:start + in_len + pr_len]
 
         # Targets are canonical xyz only (we predict xyz); still include vis for masking
         x_t = torch.from_numpy(x).float()
         y_t = torch.from_numpy(y).float()
         return {"x": x_t, "y": y_t}
 
-# --- ADD BELOW YOUR EXISTING PoseWindowDataset CODE (do not remove old code) ---
-
-from typing import Optional
 
 def _axis_angle_to_rot6d_np(aa: np.ndarray) -> np.ndarray:
     """
@@ -233,7 +230,7 @@ class SMPLXWindowDataset(Dataset):
       <dataset_dir>/smplx_sequences/*.npz
     and uses split files:
       <dataset_dir>/splits/train.txt, val.txt
-    containing npz filenames (same style as your old dataset).
+    containing npz filenames
     """
     def __init__(self, dataset_dir: str | Path, split: str, spec: WindowSpec) -> None:
         self.dataset_dir = Path(dataset_dir)
@@ -250,13 +247,13 @@ class SMPLXWindowDataset(Dataset):
 
         self.spec = spec
 
-        self.index: List[Tuple[int, int]] = []  # (seq_idx, start_t)
+        self.index: List[Tuple[int, int]] = []
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self.cache_max = 8
 
         for s_idx, path in enumerate(self.seq_paths):
             data = _load_smplx_npz(path)
-            feats = _preprocess_smplx_sequence(data)  # (T,145)
+            feats = _preprocess_smplx_sequence(data)
             T = int(feats.shape[0])
             total = spec.input_len + spec.pred_len
             for start in range(0, T - total + 1, spec.stride):
@@ -272,7 +269,7 @@ class SMPLXWindowDataset(Dataset):
             return feats
 
         data = _load_smplx_npz(self.seq_paths[seq_idx])
-        feats = _preprocess_smplx_sequence(data)  # (T,145)
+        feats = _preprocess_smplx_sequence(data)
 
         self._cache[seq_idx] = feats
         if len(self._cache) > self.cache_max:
@@ -281,13 +278,13 @@ class SMPLXWindowDataset(Dataset):
 
     def __getitem__(self, idx: int) -> Dict[str, torch.Tensor]:
         seq_idx, start = self.index[idx]
-        feats = self._get_seq_feats(seq_idx)  # (T,145)
+        feats = self._get_seq_feats(seq_idx)
 
         in_len = self.spec.input_len
         pr_len = self.spec.pred_len
 
-        x = feats[start:start + in_len]                 # (Tin,145)
-        y = feats[start + in_len:start + in_len + pr_len]  # (Tp,145)
+        x = feats[start:start + in_len]
+        y = feats[start + in_len:start + in_len + pr_len]
 
         x_t = torch.from_numpy(x).float()
         y_t = torch.from_numpy(y).float()

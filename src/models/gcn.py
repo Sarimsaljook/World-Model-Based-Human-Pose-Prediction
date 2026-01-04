@@ -6,7 +6,7 @@ import torch.nn as nn
 class GraphConv(nn.Module):
     def __init__(self, in_dim: int, out_dim: int, A: torch.Tensor, dropout: float) -> None:
         super().__init__()
-        self.register_buffer("A", A)  # (J,J)
+        self.register_buffer("A", A)
         self.lin = nn.Linear(in_dim, out_dim)
         self.dropout = nn.Dropout(dropout)
         self.act = nn.GELU()
@@ -15,8 +15,7 @@ class GraphConv(nn.Module):
         """
         x: (B, J, C)
         """
-        # message passing: A @ x
-        x = torch.matmul(self.A, x)  # (B,J,C)
+        x = torch.matmul(self.A, x)
         x = self.lin(x)
         x = self.act(x)
         x = self.dropout(x)

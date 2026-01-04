@@ -11,7 +11,7 @@ mp_pose = mp.solutions.pose
 
 @dataclass
 class PoseSequence:
-    pose: np.ndarray  # (T,33,4) -> x,y,z,visibility
+    pose: np.ndarray
     fps: float
     frame_count: int
     video_name: str
@@ -52,7 +52,7 @@ class MediaPipeSinglePoseExtractor:
                 res = pose_model.process(rgb)
 
                 if res.pose_landmarks is None:
-                    # Fill with NaNs for missing frame (we’ll handle later)
+                    # Fill with NaNs for missing frame
                     poses.append(np.full((33, 4), np.nan, dtype=np.float32))
                 else:
                     lm = res.pose_landmarks.landmark

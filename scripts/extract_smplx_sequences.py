@@ -1,4 +1,3 @@
-# scripts/extract_smplx_sequences.py
 from __future__ import annotations
 
 import argparse
@@ -12,16 +11,13 @@ from tqdm import tqdm
 
 from src.data.splits import write_split_files
 
-
 def _load_pkl(path: Path) -> Dict[str, Any]:
-    # 3DPW PKLs are often pickled with py2/latin1 compatibility
     with path.open("rb") as f:
         return pickle.load(f, encoding="latin1")
 
 
 def _as_np(x) -> np.ndarray:
     return np.asarray(x)
-
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -61,8 +57,6 @@ def main() -> None:
     for pkl_path in tqdm(pkls, desc="Extracting 3DPW SMPL->SMPLX params"):
         data = _load_pkl(pkl_path)
 
-        # Per 3DPW docs, these fields exist (lists per actor)
-        # poses: list of (N,72), trans: list of (N,3), betas: list of (10,)
         poses_list = data.get("poses", None)
         trans_list = data.get("trans", None)
         betas_list = data.get("betas", None)
@@ -72,13 +66,12 @@ def main() -> None:
             skipped += 1
             continue
 
-        # Some sequences have 1 or 2 tracked people
         num_people = len(poses_list)
 
         for pid in range(num_people):
-            poses = _as_np(poses_list[pid]).astype(np.float32)  # (T,72)
-            trans = _as_np(trans_list[pid]).astype(np.float32)  # (T,3)
-            betas = _as_np(betas_list[pid]).astype(np.float32).reshape(-1)  # (10,)
+            poses = _as_np(poses_list[pid]).astype(np.float32)
+            trans = _as_np(trans_list[pid]).astype(np.float32)
+            betas = _as_np(betas_list[pid]).astype(np.float32).reshape(-1)
             gender = None
             if gender_list is not None and pid < len(gender_list):
                 gender = gender_list[pid]
@@ -87,20 +80,17 @@ def main() -> None:
             if T < args.min_frames:
                 continue
 
-            # Build SMPL-X-compatible parameter vector per frame:
-            # We keep SMPL pose(72) as-is, and store transl(3). Betas are per-person constant but we store them too.
-            # final per-frame param vector: [pose72, transl3, betas10] => D=85
             betas_rep = np.broadcast_to(betas[None, :], (T, betas.shape[0])).astype(np.float32)
-            params = np.concatenate([poses, trans, betas_rep], axis=-1).astype(np.float32)  # (T,85)
+            params = np.concatenate([poses, trans, betas_rep], axis=-1).astype(np.float32)
 
             seq_name = f"{pkl_path.stem}_p{pid}"
             out_path = seq_out / f"{seq_name}.npz"
             np.savez_compressed(
                 out_path,
-                params=params,  # (T,85)
-                pose72=poses,   # (T,72)
-                trans=trans,    # (T,3)
-                betas=betas,    # (10,)
+                params=params,
+                pose72=poses,
+                trans=trans,
+                betas=betas,
                 gender=np.array(gender if gender is not None else "n", dtype=object),
                 sequence=np.array(data.get("sequence", pkl_path.stem), dtype=object),
                 source_pkl=np.array(str(pkl_path), dtype=object),
@@ -124,7 +114,6 @@ def main() -> None:
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(json.dumps(meta, indent=2))
-
 
 if __name__ == "__main__":
     main()

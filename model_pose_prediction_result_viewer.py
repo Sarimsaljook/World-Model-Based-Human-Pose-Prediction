@@ -1,18 +1,3 @@
-# pose_npz_3d_viewer.py
-# Clean 3D pose NPZ viewer (Tkinter + Matplotlib) with:
-# - Load .npz (auto-detect keys)
-# - Upright canonical orientation (fix upside-down / weird axes)
-# - Play / Pause / Step / Scrub + frame counter
-# - Adjustable FPS + Motion exaggeration
-# - Optional trail (ghosting) to make motion obvious
-#
-# Usage:
-#   python pose_npz_3d_viewer.py
-#
-# Notes:
-# - Works with (T,33,3) or (K,T,33,3) by picking a sample index.
-# - If your joints aren’t MediaPipe-33, update EDGES accordingly.
-
 from __future__ import annotations
 
 import tkinter as tk
@@ -26,9 +11,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 
-# ----------------------------
-# MediaPipe-33 skeleton edges
-# ----------------------------
+# MediaPipe 33 skeleton edges
 EDGES = [
     # Torso
     (11, 12), (11, 23), (12, 24), (23, 24),
@@ -52,13 +35,10 @@ L_SHOULDER, R_SHOULDER = 11, 12
 L_HIP, R_HIP = 23, 24
 
 
-# ----------------------------
 # NPZ loading helpers
-# ----------------------------
 def _find_pose_array(npz: np.lib.npyio.NpzFile) -> np.ndarray:
     keys = list(npz.files)
 
-    # common key names
     candidates = [
         "pred_xyz", "pred", "y_pred", "future_xyz", "yhat_xyz",
         "xyz", "pose", "poses", "preds", "prediction", "predictions",
@@ -70,7 +50,6 @@ def _find_pose_array(npz: np.lib.npyio.NpzFile) -> np.ndarray:
             arr = npz[k]
             break
     if arr is None:
-        # fallback: pick first array with >= 3 dims and last dim 3
         for k in keys:
             a = npz[k]
             if isinstance(a, np.ndarray) and a.ndim >= 3 and a.shape[-1] == 3:
@@ -82,7 +61,6 @@ def _find_pose_array(npz: np.lib.npyio.NpzFile) -> np.ndarray:
 
     arr = np.asarray(arr, dtype=np.float32)
 
-    # If pose is (T,33,4), drop visibility
     if arr.ndim == 3 and arr.shape[-1] == 4:
         arr = arr[..., :3]
 
@@ -93,10 +71,6 @@ def load_npz_pose(path: str) -> np.ndarray:
     data = np.load(path, allow_pickle=True)
     arr = _find_pose_array(data)
 
-    # Normalize shapes:
-    # (T,J,3) -> keep
-    # (K,T,J,3) -> keep
-    # (T,J,4) handled above
     if arr.ndim == 3:
         if arr.shape[1:] != (33, 3):
             raise ValueError(f"Expected (T,33,3), got {arr.shape}")
@@ -109,9 +83,7 @@ def load_npz_pose(path: str) -> np.ndarray:
         raise ValueError(f"Unsupported pose array shape: {arr.shape}")
 
 
-# ----------------------------
-# Geometry / upright canonicalization
-# ----------------------------
+# upright canonicalization
 def safe_norm(v: np.ndarray, eps: float = 1e-8) -> float:
     n = float(np.linalg.norm(v))
     return n if np.isfinite(n) and n > eps else eps
@@ -135,7 +107,7 @@ def canonicalize_sequence(seq: np.ndarray) -> np.ndarray:
 
     seq = seq.copy()
 
-    # Use a stable reference frame (median over time)
+    # Use a stable reference frame median over time
     ref = np.nanmedian(seq, axis=0)  # (33,3)
 
     # pelvis center
@@ -143,7 +115,7 @@ def canonicalize_sequence(seq: np.ndarray) -> np.ndarray:
     # shoulder center
     sh_c = 0.5 * (ref[L_SHOULDER] + ref[R_SHOULDER])
 
-    # Translate pelvis-center to origin
+    # Translate pelvis center to origin
     seq -= hip_c[None, None, :]
 
     # Recompute ref after translation
@@ -151,13 +123,12 @@ def canonicalize_sequence(seq: np.ndarray) -> np.ndarray:
     sh_c = 0.5 * (ref[L_SHOULDER] + ref[R_SHOULDER])
     hip_c = 0.5 * (ref[L_HIP] + ref[R_HIP])
 
-    # "up" direction in current coordinates: hip -> shoulder
+    # up direction in current coordinates is hip to shoulder
     up = sh_c - hip_c
     up_n = safe_norm(up)
     up = up / up_n
 
-    # Rotate so up aligns with +Z.
-    # We want R * up = [0,0,1]
+    # Rotate so up aligns with +Z
     target = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
     v = np.cross(up, target)
@@ -181,9 +152,9 @@ def canonicalize_sequence(seq: np.ndarray) -> np.ndarray:
 
     seq = seq @ R_up.T
 
-    # Yaw normalization using shoulder line:
+    # Yaw normalization using shoulder line
     ref = np.nanmedian(seq, axis=0)
-    shoulder_vec = ref[R_SHOULDER] - ref[L_SHOULDER]  # left->right
+    shoulder_vec = ref[R_SHOULDER] - ref[L_SHOULDER]  # left to right
     # Project to XY plane and align to +X
     shoulder_xy = shoulder_vec.copy()
     shoulder_xy[2] = 0.0
@@ -197,7 +168,7 @@ def canonicalize_sequence(seq: np.ndarray) -> np.ndarray:
                        [0,  0, 1]], dtype=np.float32)
         seq = seq @ Rz.T
 
-    # Final: ensure shoulders are above hips in Z (upright)
+    # ensure shoulders are above hips in Z upright
     ref = np.nanmedian(seq, axis=0)
     hip_z = float(0.5 * (ref[L_HIP, 2] + ref[R_HIP, 2]))
     sh_z = float(0.5 * (ref[L_SHOULDER, 2] + ref[R_SHOULDER, 2]))
@@ -224,9 +195,7 @@ def compute_bounds(seq: np.ndarray, pad_ratio: float = 0.20) -> tuple[np.ndarray
     return mn, mx
 
 
-# ----------------------------
 # Viewer App
-# ----------------------------
 class Pose3DViewer:
     def __init__(self, root: tk.Tk):
         self.root = root
@@ -309,14 +278,11 @@ class Pose3DViewer:
         controls.grid_columnconfigure(7, weight=1)
         controls.grid_columnconfigure(0, weight=0)
 
-        # Mouse controls note
-        note = ttk.Label(self.root, text="Mouse: drag to rotate • scroll to zoom • right-drag to pan (Matplotlib toolbar behavior)",
+        note = ttk.Label(self.root, text="Mouse: drag to rotate • scroll to zoom • right-drag to pan",
                          font=("Segoe UI", 9))
         note.pack(side=tk.BOTTOM, pady=(0, 6))
 
-    # ----------------------------
     # Actions
-    # ----------------------------
     def on_load(self):
         path = filedialog.askopenfilename(
             title="Select prediction .npz",
@@ -330,7 +296,6 @@ class Pose3DViewer:
             messagebox.showerror("Load failed", str(e))
             return
 
-        # If (K,T,33,3), pick sample 0 (you can extend UI later)
         if raw.ndim == 4:
             self.K_total = raw.shape[0]
             self.sample_k = 0
@@ -340,7 +305,7 @@ class Pose3DViewer:
             self.sample_k = 0
             seq = raw
 
-        # Canonicalize (upright + consistent)
+        # Canonicalize
         seq = canonicalize_sequence(seq)
 
         # Store
@@ -392,14 +357,11 @@ class Pose3DViewer:
     def on_scrub(self, value):
         if self.seq is None:
             return
-        # map slider 0..1 -> frame 0..T-1
         t = int(float(value) * max(1, (self.T - 1)))
         self.frame = max(0, min(self.T - 1, t))
         self.render()
 
-    # ----------------------------
     # Playback tick
-    # ----------------------------
     def _tick(self):
         if not self.playing or self.seq is None:
             return
@@ -423,9 +385,7 @@ class Pose3DViewer:
         else:
             self.scrub.set(self.frame / (self.T - 1))
 
-    # ----------------------------
     # Render
-    # ----------------------------
     def render(self):
         if self.seq is None:
             return
@@ -436,33 +396,32 @@ class Pose3DViewer:
         exag = float(self.exag.get())
         trail = int(self.trail.get())
 
-        # motion exaggeration around previous frame (makes subtle motion obvious)
+        # makes subtle motion obvious
         p = seq[t].copy()
         if T > 1:
             prev = seq[max(0, t - 1)]
             p = prev + (p - prev) * exag
 
-        # bounds from entire sequence (stable view)
+        # bounds from entire sequence
         mn, mx = compute_bounds(seq, pad_ratio=0.25)
 
-        zoom = 0.45  # smaller is more zoomed in
+        zoom = 0.45
         center = (mn + mx) / 2
         mn, mx = center + (mn - center) * zoom, center + (mx - center) * zoom
 
         self.ax.cla()
         self.ax.set_axis_off()
 
-        # Keep a consistent upright view
+        # Keep consistent upright view
         self.ax.set_xlim(mn[0], mx[0])
         self.ax.set_ylim(mn[1], mx[1])
         self.ax.set_zlim(mn[2], mx[2])
 
-        # Set a nice default camera angle
-        # (user can rotate with mouse; we don’t reset on every frame)
+        # Set default camera angle
         if t == 0:
             self.ax.view_init(elev=18, azim=-70)
 
-        # --- trail (ghost frames) ---
+        # ghost frames
         if trail > 0:
             start = max(0, t - trail)
             for tt in range(start, t):
@@ -471,7 +430,7 @@ class Pose3DViewer:
                 pt = seq[tt]
                 self._draw_pose(pt, lw=1.6, alpha=alpha)
 
-        # --- current pose ---
+        # current pose
         self._draw_pose(p, lw=3.2, alpha=0.95, joints=True)
 
         # Frame text
@@ -491,9 +450,6 @@ class Pose3DViewer:
         if joints:
             self.ax.scatter(pose[:, 0], pose[:, 1], pose[:, 2], s=18, alpha=alpha)
 
-# ----------------------------
-# Run
-# ----------------------------
 if __name__ == "__main__":
     root = tk.Tk()
     try:
